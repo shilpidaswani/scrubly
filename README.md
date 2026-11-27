@@ -26,8 +26,32 @@ originals in the response — so the sensitive values never leave your process.
 - **Runs entirely locally**, zero dependencies, ESM + CJS, tree-shakeable.
 - **Accurate on financial data**: credit cards pass Luhn *and* a network check;
   IBANs pass the ISO 7064 mod-97 checksum. Far fewer false positives than regex.
+- **Catches leaked credentials**: npm, GitHub, Stripe, Google, Slack, AWS and
+  OpenAI keys, JWTs and PEM private keys, matched by their exact provider shape.
 - **Reversible**: repeated values get a stable placeholder, so the model sees a
   consistent entity and `restore()` swaps the real values back into its reply.
+
+### Keys get leaked into prompts by accident
+
+A real one: a secret posted publicly by mistake is enough to get into a system.
+The same thing happens quietly every day when someone pastes a log, a `.env`
+line, or a stack trace straight into an AI tool — the key rides along into the
+prompt. Put scrubly in front of that call and the key becomes a placeholder (or
+plain `XXX`) before the model, or its provider's logs, ever see it:
+
+```ts
+import { redact } from 'scrubly';
+
+const slip = 'debug this: npm config set //registry.npmjs.org/:_authToken npm_' + 'x'.repeat(36);
+
+// Reversible placeholder (default):
+redact(slip).text;
+// 'debug this: npm config set //registry.npmjs.org/:_authToken [NPM_TOKEN_1]'
+
+// Or mask it outright, no way back:
+redact(slip, { token: () => 'XXX' }).text;
+// 'debug this: npm config set //registry.npmjs.org/:_authToken XXX'
+```
 
 ## Quick start
 
@@ -63,8 +87,15 @@ return safe.restore(reply);
 | `ssn` | US Social Security numbers | area/group/serial rules |
 | `ipv4` | IPv4 addresses | octet range |
 | `phone` | E.164 (`+…`) and NANP (`xxx-xxx-xxxx`) numbers | — |
-| `awsAccessKey` | AWS access key IDs (`AKIA…`/`ASIA…`) | — |
-| `openaiKey` | OpenAI-style keys (`sk-…`) | — |
+| `awsAccessKey` | AWS access key IDs (`AKIA…`/`ASIA…`) | prefix + length |
+| `openaiKey` | OpenAI-style keys (`sk-…`, `sk-proj-…`) | prefix + length |
+| `npmToken` | npm access tokens (`npm_…`) | prefix + length |
+| `githubToken` | GitHub tokens, classic (`ghp_…`) and fine-grained (`github_pat_…`) | prefix + length |
+| `stripeKey` | Stripe secret/restricted/publishable keys (`sk_live_…`, `rk_test_…`) | prefix + length |
+| `googleApiKey` | Google API keys (`AIza…`) | prefix + length |
+| `slackToken` | Slack tokens (`xoxb-…`, `xoxp-…`) | prefix + length |
+| `jwt` | JSON Web Tokens (three base64url segments) | structure |
+| `privateKey` | PEM private-key blocks (RSA/EC/OpenSSH/…) | begin/end markers |
 
 ## API
 

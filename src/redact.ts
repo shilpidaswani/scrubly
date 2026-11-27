@@ -15,6 +15,13 @@ const LABELS: Record<DetectorType, string> = {
   phone: 'PHONE',
   awsAccessKey: 'AWS_KEY',
   openaiKey: 'OPENAI_KEY',
+  npmToken: 'NPM_TOKEN',
+  githubToken: 'GITHUB_TOKEN',
+  stripeKey: 'STRIPE_KEY',
+  googleApiKey: 'GOOGLE_API_KEY',
+  slackToken: 'SLACK_TOKEN',
+  jwt: 'JWT',
+  privateKey: 'PRIVATE_KEY',
 };
 
 function defaultToken(type: DetectorType, index: number): string {

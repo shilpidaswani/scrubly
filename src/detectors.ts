@@ -3,6 +3,12 @@
  * (`creditCard`, `iban`) are checksum-validated — a candidate is only reported
  * if it passes Luhn / ISO 7064 mod-97 — which keeps false positives low, the
  * part most naive redactors get wrong.
+ *
+ * The credential detectors (`npmToken`, `githubToken`, `stripeKey`,
+ * `googleApiKey`, `slackToken`, `awsAccessKey`, `openaiKey`, `jwt`,
+ * `privateKey`) match the fixed, distinctive shapes each provider issues
+ * (e.g. `npm_…`, `ghp_…`, `sk_live_…`), so a key pasted into a prompt by
+ * mistake is caught before it ever reaches the model.
  */
 export type DetectorType =
   | 'creditCard'
@@ -12,7 +18,14 @@ export type DetectorType =
   | 'ipv4'
   | 'phone'
   | 'awsAccessKey'
-  | 'openaiKey';
+  | 'openaiKey'
+  | 'npmToken'
+  | 'githubToken'
+  | 'stripeKey'
+  | 'googleApiKey'
+  | 'slackToken'
+  | 'jwt'
+  | 'privateKey';
 
 /** A single detected span of sensitive data. */
 export interface Match {
@@ -142,6 +155,41 @@ const detectAwsKey = (t: string): Match[] =>
 const detectOpenaiKey = (t: string): Match[] =>
   scan(t, /\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b/g, 'openaiKey');
 
+// npm access tokens: `npm_` followed by 36 base-62 characters.
+const detectNpmToken = (t: string): Match[] =>
+  scan(t, /(?<![A-Za-z0-9])npm_[A-Za-z0-9]{36}(?![A-Za-z0-9])/g, 'npmToken');
+
+// GitHub personal access tokens: classic (`ghp_`, `gho_`, `ghu_`, `ghs_`,
+// `ghr_` + 36 chars) and fine-grained (`github_pat_` + an underscore body).
+const detectGithubToken = (t: string): Match[] => [
+  ...scan(t, /(?<![A-Za-z0-9])gh[pousr]_[A-Za-z0-9]{36}(?![A-Za-z0-9])/g, 'githubToken'),
+  ...scan(t, /(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{30,}(?![A-Za-z0-9])/g, 'githubToken'),
+];
+
+// Stripe secret/restricted/publishable keys: e.g. `sk_live_…`, `rk_test_…`.
+const detectStripeKey = (t: string): Match[] =>
+  scan(t, /(?<![A-Za-z0-9])(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{10,}(?![A-Za-z0-9])/g, 'stripeKey');
+
+// Google API keys: `AIza` followed by 35 URL-safe characters.
+const detectGoogleApiKey = (t: string): Match[] =>
+  scan(t, /(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])/g, 'googleApiKey');
+
+// Slack tokens: `xoxb-`, `xoxp-`, `xoxa-`, `xoxr-`, `xoxs-` + the token body.
+const detectSlackToken = (t: string): Match[] =>
+  scan(t, /(?<![A-Za-z0-9])xox[baprs]-[A-Za-z0-9-]{10,}(?![A-Za-z0-9])/g, 'slackToken');
+
+// JSON Web Tokens: three base64url segments; header and payload both start `eyJ`.
+const detectJwt = (t: string): Match[] =>
+  scan(t, /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}/g, 'jwt');
+
+// PEM private-key blocks (RSA/EC/OPENSSH/…), header through footer.
+const detectPrivateKey = (t: string): Match[] =>
+  scan(
+    t,
+    /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]*?-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----/g,
+    'privateKey',
+  );
+
 const DETECTOR_FNS: Record<DetectorType, (text: string) => Match[]> = {
   creditCard: detectCreditCard,
   iban: detectIban,
@@ -151,12 +199,31 @@ const DETECTOR_FNS: Record<DetectorType, (text: string) => Match[]> = {
   phone: detectPhone,
   awsAccessKey: detectAwsKey,
   openaiKey: detectOpenaiKey,
+  npmToken: detectNpmToken,
+  githubToken: detectGithubToken,
+  stripeKey: detectStripeKey,
+  googleApiKey: detectGoogleApiKey,
+  slackToken: detectSlackToken,
+  jwt: detectJwt,
+  privateKey: detectPrivateKey,
 };
 
-/** Every detector, in overlap-resolution priority order (earlier = preferred). */
+/**
+ * Every detector, in overlap-resolution priority order (earlier = preferred).
+ * The most specific / longest shapes (PEM blocks, JWTs, checksum-validated
+ * financial numbers, prefixed credentials) come before the looser patterns
+ * (email, IP, phone) so a credential is never chopped up by a weaker match.
+ */
 export const ALL_DETECTORS: readonly DetectorType[] = [
+  'privateKey',
+  'jwt',
   'iban',
   'creditCard',
+  'githubToken',
+  'npmToken',
+  'stripeKey',
+  'googleApiKey',
+  'slackToken',
   'awsAccessKey',
   'openaiKey',
   'ssn',

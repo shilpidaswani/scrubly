@@ -1,7 +1,7 @@
 {
   "name": "scrubly",
-  "version": "0.1.0",
-  "description": "Zero-dependency, type-safe redaction of sensitive data (credit cards, IBANs, emails, secrets) before sending prompts to an LLM — with reversible restore.",
+  "version": "0.2.0",
+  "description": "Zero-dependency, type-safe redaction of sensitive data (credit cards, IBANs, emails, API keys and tokens) before sending prompts to an LLM — with reversible restore.",
   "type": "module",
   "sideEffects": false,
   "main": "./dist/index.cjs",
@@ -39,6 +39,12 @@
     "credit-card",
     "iban",
     "secrets",
+    "secret-detection",
+    "api-key",
+    "api-keys",
+    "token",
+    "security",
+    "data-leak-prevention",
     "typescript"
   ],
   "author": "Shilpi Daswani",

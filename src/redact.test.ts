@@ -54,6 +54,21 @@ describe('redact', () => {
     expect(m.type).toBe('email');
   });
 
+  it('masks a leaked credential so the model never sees it, and can restore it', () => {
+    const token = 'npm_' + 'a'.repeat(36);
+    const r = redact(`here is my token ${token}, help me debug`);
+    expect(r.text).toBe('here is my token [NPM_TOKEN_1], help me debug');
+    expect(r.text).not.toContain(token);
+    expect(r.restore(r.text)).toContain(token);
+  });
+
+  it('can mask irreversibly with a constant token (e.g. XXX)', () => {
+    const token = 'ghp_' + 'A'.repeat(36);
+    const r = redact(`key: ${token}`, { token: () => 'XXX' });
+    expect(r.text).toBe('key: XXX');
+    expect(r.text).not.toContain(token);
+  });
+
   it('returns the text unchanged when there is nothing sensitive', () => {
     const clean = 'ship 3 units to the warehouse by Friday';
     const r = redact(clean);

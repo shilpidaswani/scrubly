@@ -86,6 +86,48 @@ describe('secrets', () => {
     expect(types('AKIAIOSFODNN7EXAMPLE', ['awsAccessKey'])).toEqual(['awsAccessKey']);
     expect(types('key sk-abcdefghijklmnopqrstuvwxyz0123', ['openaiKey'])).toEqual(['openaiKey']);
   });
+
+  it('detects an npm access token', () => {
+    const token = 'npm_' + 'a'.repeat(36);
+    expect(types(`npm config set token ${token}`, ['npmToken'])).toEqual(['npmToken']);
+  });
+
+  it('detects GitHub classic and fine-grained tokens', () => {
+    expect(types('ghp_' + 'A'.repeat(36), ['githubToken'])).toEqual(['githubToken']);
+    expect(types('github_pat_' + 'B'.repeat(40), ['githubToken'])).toEqual(['githubToken']);
+  });
+
+  it('detects a Stripe secret key', () => {
+    const stripe = 'sk_live_' + '0123456789abcdefABCDEF';
+    expect(types(`STRIPE_KEY=${stripe}`, ['stripeKey'])).toEqual(['stripeKey']);
+  });
+
+  it('detects a Google API key', () => {
+    expect(types('AIza' + 'a'.repeat(35), ['googleApiKey'])).toEqual(['googleApiKey']);
+  });
+
+  it('detects a Slack token', () => {
+    const slack = 'xoxb-' + '1234567890-abcdefghijABCDEF';
+    expect(types(slack, ['slackToken'])).toEqual(['slackToken']);
+  });
+
+  it('detects a JWT', () => {
+    const jwt = 'eyJ' + 'a'.repeat(10) + '.eyJ' + 'b'.repeat(10) + '.' + 'c'.repeat(10);
+    expect(types(`Authorization: Bearer ${jwt}`, ['jwt'])).toEqual(['jwt']);
+  });
+
+  it('detects a PEM private-key block as a single span', () => {
+    const pem =
+      '-----BEGIN RSA PRIVATE KEY-----\nMIIBOgIBAAJBAKj34\nGkxFhD9S2\n-----END RSA PRIVATE KEY-----';
+    const [m] = detect(pem, { detectors: ['privateKey'] });
+    expect(m!.type).toBe('privateKey');
+    expect(m!.value).toBe(pem);
+  });
+
+  it('does not flag an ordinary word that merely starts with a prefix', () => {
+    expect(types('the npm_registry was slow today', ['npmToken'])).toEqual([]);
+    expect(types('see the aiza branch for details', ['googleApiKey'])).toEqual([]);
+  });
 });
 
 describe('no false positives on ordinary text', () => {
