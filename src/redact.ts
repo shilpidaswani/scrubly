@@ -1,0 +1,118 @@
+import {
+  ALL_DETECTORS,
+  runDetectors,
+  type DetectorType,
+  type Match,
+} from './detectors';
+
+/** Short, LLM-friendly labels used in the default placeholder tokens. */
+const LABELS: Record<DetectorType, string> = {
+  creditCard: 'CARD',
+  iban: 'IBAN',
+  email: 'EMAIL',
+  ssn: 'SSN',
+  ipv4: 'IP',
+  phone: 'PHONE',
+  awsAccessKey: 'AWS_KEY',
+  openaiKey: 'OPENAI_KEY',
+};
+
+function defaultToken(type: DetectorType, index: number): string {
+  return `[${LABELS[type]}_${index}]`;
+}
+
+/** Options for {@link detect} and {@link redact}. */
+export interface RedactOptions {
+  /** Which detectors to run. Defaults to all of them. */
+  readonly detectors?: readonly DetectorType[];
+  /**
+   * Builds the placeholder for a match. `index` counts distinct values of that
+   * type, starting at 1. The default is `[LABEL_index]`, e.g. `[CARD_1]`.
+   * Repeated values always reuse the same placeholder.
+   */
+  readonly token?: (type: DetectorType, index: number) => string;
+}
+
+/** A match plus the placeholder it was replaced with. */
+export interface RedactedMatch extends Match {
+  readonly placeholder: string;
+}
+
+/** The result of {@link redact}. */
+export interface RedactionResult {
+  /** The input with every detected value replaced by a placeholder. */
+  readonly text: string;
+  /** Every replacement made, in order of appearance. */
+  readonly matches: readonly RedactedMatch[];
+  /**
+   * Put the original values back. Call this on the model's reply so any
+   * placeholders it echoed are restored to the real values the caller sent.
+   */
+  restore(text: string): string;
+}
+
+/**
+ * Find sensitive data in `text` without changing it. Returns non-overlapping
+ * matches sorted by position.
+ *
+ * @example
+ * detect('card 4111 1111 1111 1111').map(m => m.type); // ['creditCard']
+ */
+export function detect(text: string, options: RedactOptions = {}): Match[] {
+  return runDetectors(text, options.detectors ?? ALL_DETECTORS);
+}
+
+/**
+ * Replace sensitive data in `text` with placeholders before sending it to an
+ * LLM, and hand back a `restore` function to swap the originals back into the
+ * model's response. Repeated values map to the same placeholder, so the model
+ * sees a consistent entity.
+ *
+ * @example
+ * const r = redact('email alice@acme.com and card 4111111111111111');
+ * r.text;            // 'email [EMAIL_1] and card [CARD_1]'
+ * // ...send r.text to the LLM, then:
+ * r.restore('reply to [EMAIL_1]'); // 'reply to alice@acme.com'
+ */
+export function redact(text: string, options: RedactOptions = {}): RedactionResult {
+  const matches = detect(text, options);
+  const makeToken = options.token ?? defaultToken;
+
+  const valueToToken = new Map<string, string>();
+  const tokenToValue = new Map<string, string>();
+  const counters: Partial<Record<DetectorType, number>> = {};
+
+  const out: string[] = [];
+  const resultMatches: RedactedMatch[] = [];
+  let last = 0;
+
+  for (const m of matches) {
+    let token = valueToToken.get(m.value);
+    if (token === undefined) {
+      const next = (counters[m.type] ?? 0) + 1;
+      counters[m.type] = next;
+      token = makeToken(m.type, next);
+      valueToToken.set(m.value, token);
+      tokenToValue.set(token, m.value);
+    }
+    out.push(text.slice(last, m.start), token);
+    last = m.end;
+    resultMatches.push({ ...m, placeholder: token });
+  }
+  out.push(text.slice(last));
+
+  // Longest tokens first, so one token can't be a substring of another.
+  const restorations = [...tokenToValue].sort((a, b) => b[0].length - a[0].length);
+
+  return {
+    text: out.join(''),
+    matches: resultMatches,
+    restore(input: string): string {
+      let result = input;
+      for (const [token, value] of restorations) {
+        result = result.split(token).join(value);
+      }
+      return result;
+    },
+  };
+}
