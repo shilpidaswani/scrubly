@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
 
 import { detect } from './redact';
-import type { DetectorType } from './detectors';
+import type { DetectorType, MatchType } from './detectors';
 
-function types(text: string, only?: DetectorType[]): DetectorType[] {
+function types(text: string, only?: DetectorType[]): MatchType[] {
   return detect(text, only ? { detectors: only } : undefined).map((m) => m.type);
 }
 
@@ -127,6 +127,39 @@ describe('secrets', () => {
   it('does not flag an ordinary word that merely starts with a prefix', () => {
     expect(types('the npm_registry was slow today', ['npmToken'])).toEqual([]);
     expect(types('see the aiza branch for details', ['googleApiKey'])).toEqual([]);
+  });
+});
+
+describe('custom patterns', () => {
+  const cnic = {
+    name: 'cnic',
+    pattern: /\b\d{5}-\d{7}-\d\b/,
+    validate: (v: string) => /^[1-7]/.test(v), // Pakistani CNIC province code is 1–7
+  };
+
+  it('detects a value matching a user-supplied pattern', () => {
+    const found = detect('CNIC 35202-1234567-1 on file', { customPatterns: [cnic] });
+    expect(found.map((m) => m.type)).toEqual(['cnic']);
+    expect(found[0]!.value).toBe('35202-1234567-1');
+  });
+
+  it('applies the custom validator', () => {
+    // province code 9 is invalid, so the validator rejects it
+    expect(detect('id 95202-1234567-1', { customPatterns: [cnic] })).toEqual([]);
+  });
+
+  it('adds a g flag to a non-global pattern without mutating the caller regex', () => {
+    const re = /\bACME-\d{4}\b/; // no g flag
+    const found = detect('refs ACME-1234 and ACME-5678', {
+      customPatterns: [{ name: 'acme', pattern: re }],
+    });
+    expect(found.map((m) => m.value)).toEqual(['ACME-1234', 'ACME-5678']);
+    expect(re.global).toBe(false); // caller's regex untouched
+  });
+
+  it('runs custom patterns alongside the built-in detectors', () => {
+    const found = detect('mail a@b.com id 35202-1234567-1', { customPatterns: [cnic] });
+    expect(found.map((m) => m.type).sort()).toEqual(['cnic', 'email']);
   });
 });
 

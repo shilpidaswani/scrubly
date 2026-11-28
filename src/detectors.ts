@@ -27,9 +27,37 @@ export type DetectorType =
   | 'jwt'
   | 'privateKey';
 
+/**
+ * The `type` on a {@link Match}: one of the built-in {@link DetectorType}s, or
+ * the `name` of a {@link CustomPattern}. The `string` branch keeps arbitrary
+ * custom names assignable while preserving autocomplete for the built-ins.
+ */
+export type MatchType = DetectorType | (string & {});
+
+/**
+ * A user-supplied detector. Lets callers catch formats scrubly doesn't ship —
+ * regional IDs, internal account numbers, anything with a recognizable shape —
+ * without waiting for a new release.
+ */
+export interface CustomPattern {
+  /**
+   * Identifier for this pattern. Becomes the match `type` and, by default, the
+   * placeholder label (upper-cased), e.g. `name: 'cnic'` → `[CNIC_1]`. Keep it
+   * distinct from the built-in {@link DetectorType} names.
+   */
+  readonly name: string;
+  /** The regular expression to match. The `g` flag is added if missing. */
+  readonly pattern: RegExp;
+  /**
+   * Optional extra check applied to each raw match; return `true` to accept it.
+   * Use it for a checksum or format rule so the pattern isn't a blunt instrument.
+   */
+  readonly validate?: (value: string) => boolean;
+}
+
 /** A single detected span of sensitive data. */
 export interface Match {
-  readonly type: DetectorType;
+  readonly type: MatchType;
   /** The exact substring that was matched, as it appears in the input. */
   readonly value: string;
   /** Start index in the input (inclusive). */
@@ -91,7 +119,7 @@ function ibanMod97(compact: string): boolean {
 function scan(
   text: string,
   re: RegExp,
-  type: DetectorType,
+  type: MatchType,
   accept?: (raw: string) => boolean,
 ): Match[] {
   const out: Match[] = [];
@@ -108,6 +136,14 @@ function scan(
     }
   }
   return out;
+}
+
+// Run a user-supplied pattern. The regex is cloned (with a `g` flag) so the
+// caller's own RegExp object and its `lastIndex` are never mutated.
+function scanCustom(text: string, cp: CustomPattern): Match[] {
+  const flags = cp.pattern.flags.includes('g') ? cp.pattern.flags : cp.pattern.flags + 'g';
+  const re = new RegExp(cp.pattern.source, flags);
+  return scan(text, re, cp.name, cp.validate);
 }
 
 // --- individual detectors ---------------------------------------------------
@@ -235,19 +271,29 @@ export const ALL_DETECTORS: readonly DetectorType[] = [
 const PRIORITY = new Map(ALL_DETECTORS.map((t, i) => [t, i]));
 
 /**
- * Run the chosen detectors and return non-overlapping matches sorted by
- * position. Where spans overlap, the longer one wins; ties break by detector
- * priority (IBAN and card numbers before the looser patterns).
+ * Run the chosen detectors (plus any custom patterns) and return non-overlapping
+ * matches sorted by position. Where spans overlap, the longer one wins; ties
+ * break by priority — custom patterns first (they're explicit caller intent),
+ * then IBAN and card numbers before the looser built-in patterns.
  */
-export function runDetectors(text: string, which: readonly DetectorType[]): Match[] {
+export function runDetectors(
+  text: string,
+  which: readonly DetectorType[],
+  customPatterns: readonly CustomPattern[] = [],
+): Match[] {
   const all: Match[] = [];
   for (const type of which) all.push(...DETECTOR_FNS[type](text));
+  for (const cp of customPatterns) all.push(...scanCustom(text, cp));
+
+  const customNames = new Set(customPatterns.map((c) => c.name));
+  const rank = (type: MatchType): number =>
+    customNames.has(type as string) ? -1 : (PRIORITY.get(type as DetectorType) ?? 0);
 
   all.sort((a, b) => {
     if (a.start !== b.start) return a.start - b.start;
     const lenDiff = b.end - b.start - (a.end - a.start);
     if (lenDiff !== 0) return lenDiff;
-    return (PRIORITY.get(a.type) ?? 0) - (PRIORITY.get(b.type) ?? 0);
+    return rank(a.type) - rank(b.type);
   });
 
   const accepted: Match[] = [];

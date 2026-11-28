@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 
-import { redact, detect } from './redact';
+import { redact, detect, restoreWith } from './redact';
 
 describe('redact', () => {
   it('replaces each value with a labelled placeholder', () => {
@@ -84,5 +84,34 @@ describe('detect', () => {
     const found = detect(text);
     expect(found.map((m) => m.type).sort()).toEqual(['email', 'ipv4']);
     for (const m of found) expect(text.slice(m.start, m.end)).toBe(m.value);
+  });
+});
+
+describe('redact with custom patterns', () => {
+  it('labels a custom match from its name and round-trips', () => {
+    const r = redact('id 35202-1234567-1', {
+      customPatterns: [{ name: 'cnic', pattern: /\b\d{5}-\d{7}-\d\b/ }],
+    });
+    expect(r.text).toBe('id [CNIC_1]');
+    expect(r.restore(r.text)).toBe('id 35202-1234567-1');
+  });
+});
+
+describe('restoreWith', () => {
+  it('restores from a stored matches array', () => {
+    const r = redact('refund alice@acme.com');
+    expect(restoreWith('done for [EMAIL_1]', r.matches)).toBe('done for alice@acme.com');
+  });
+
+  it('restores from a plain mapping object', () => {
+    const mapping = { '[EMAIL_1]': 'alice@acme.com', '[CARD_1]': '4111111111111111' };
+    expect(restoreWith('mailed [EMAIL_1] re [CARD_1]', mapping)).toBe(
+      'mailed alice@acme.com re 4111111111111111',
+    );
+  });
+
+  it('handles placeholders that are substrings of each other', () => {
+    const mapping = { '[T_1]': 'ONE', '[T_11]': 'ELEVEN' };
+    expect(restoreWith('[T_11] and [T_1]', mapping)).toBe('ELEVEN and ONE');
   });
 });

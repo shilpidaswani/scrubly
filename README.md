@@ -97,6 +97,35 @@ return safe.restore(reply);
 | `jwt` | JSON Web Tokens (three base64url segments) | structure |
 | `privateKey` | PEM private-key blocks (RSA/EC/OpenSSH/…) | begin/end markers |
 
+## Custom patterns
+
+The built-ins lean toward European and US formats. For anything scrubly doesn't
+ship — regional IDs, internal account numbers, your own reference codes — pass a
+`customPattern` with a name, a regex, and an optional validator. It runs
+alongside the built-in detectors, and its `name` becomes the placeholder label.
+
+```ts
+import { redact } from 'scrubly';
+
+// Pakistani CNIC, e.g. 35202-1234567-1 — the first digit is a province code 1–7
+const cnic = {
+  name: 'cnic',
+  pattern: /\b\d{5}-\d{7}-\d\b/,
+  validate: (v: string) => /^[1-7]/.test(v),
+};
+
+redact('applicant 35202-1234567-1', { customPatterns: [cnic] }).text;
+// 'applicant [CNIC_1]'
+```
+
+The `validate` callback is where you add a checksum or format rule so the pattern
+stays precise instead of matching every similar-looking string — the same idea as
+the built-in Luhn and mod-97 checks.
+
+> **Note:** a custom regex runs in *your* process. A pattern with catastrophic
+> backtracking can hang on hostile input, so prefer anchored, bounded patterns
+> (as above) over open-ended `.*` ones.
+
 ## API
 
 ### `redact(text, options?) → RedactionResult`
@@ -109,7 +138,9 @@ Replaces every detected value with a placeholder.
 
 `options`:
 
-- `detectors?: DetectorType[]` — which detectors to run (default: all).
+- `detectors?: DetectorType[]` — which built-in detectors to run (default: all).
+- `customPatterns?: CustomPattern[]` — your own detectors, run alongside the
+  built-ins. See [Custom patterns](#custom-patterns).
 - `token?: (type, index) => string` — custom placeholder format. Default
   `[LABEL_index]`, e.g. `[CARD_1]`. Repeated values reuse the same placeholder.
 
@@ -118,9 +149,43 @@ Replaces every detected value with a placeholder.
 Finds sensitive data without changing the text — handy for logging or alerting.
 Returns non-overlapping matches sorted by position.
 
+### `restoreWith(text, mapping) → string`
+
+Restores originals from a mapping you stored earlier, rather than from the
+closure `redact` returns. `mapping` is either a `redact` result's `matches`
+array or a plain `{ placeholder: value }` object. See
+[Handling the output](#handling-the-output).
+
 ### `ALL_DETECTORS`
 
-The list of every `DetectorType`, in overlap-resolution priority order.
+The list of every built-in `DetectorType`, in overlap-resolution priority order.
+
+## Handling the output
+
+scrubly guards the **prompt** boundary. But the moment you call `restore()`, the
+output holds real sensitive values again — so if you persist that output (a
+database row, a log line, an admin panel), the leak has simply moved downstream.
+
+Give the output the same care as the input. The safer pattern for anything you
+store is: keep the **redacted** text in your database and logs, keep the mapping
+in an access-controlled store, and restore only at display time, for a viewer who
+already had access to the original values.
+
+```ts
+const r = redact(userInput);
+const reply = await callYourLLM(r.text);
+
+// Persist the redacted reply (safe to store/log):
+await db.save({ summary: reply });
+
+// Keep the mapping somewhere access-controlled, not next to the summary:
+const mapping = Object.fromEntries(r.matches.map((m) => [m.placeholder, m.value]));
+await secrets.save(recordId, mapping);
+
+// Later, only when an authorized viewer opens it:
+import { restoreWith } from 'scrubly';
+const shown = restoreWith(reply, mapping);
+```
 
 ## Notes & limits
 
@@ -131,6 +196,11 @@ The list of every `DetectorType`, in overlap-resolution priority order.
   missed.
 - Placeholders are plain ASCII (`[CARD_1]`) so models echo them back intact for
   `restore()`.
+- `restore()` is an exact swap: it maps only the placeholders scrubly issued. A
+  placeholder the model invents or alters is left as-is, never guessed — a wrong
+  guess could reinsert a real value in the wrong place.
+- Custom regexes run in your process; see the backtracking note under
+  [Custom patterns](#custom-patterns).
 
 ## License
 
