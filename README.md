@@ -156,6 +156,13 @@ closure `redact` returns. `mapping` is either a `redact` result's `matches`
 array or a plain `{ placeholder: value }` object. See
 [Handling the output](#handling-the-output).
 
+### `findPlaceholders(text, pattern?) → string[]`
+
+Returns placeholder-shaped tokens still present in `text`. Run it on a restored
+output to surface placeholders the model invented or altered that `restore`
+couldn't map back, so a stray token becomes a warning instead of sitting
+unnoticed. Pass `pattern` if you used a custom `token` format.
+
 ### `ALL_DETECTORS`
 
 The list of every built-in `DetectorType`, in overlap-resolution priority order.
@@ -187,6 +194,23 @@ import { restoreWith } from 'scrubly';
 const shown = restoreWith(reply, mapping);
 ```
 
+### Catching stray placeholders
+
+`restore` is fail-visible: if the model invents or mangles a placeholder, the
+token is left in the output rather than guessed. To turn that into an actual
+signal instead of leaving it for someone to spot, scan the restored output and
+warn when anything placeholder-shaped survived:
+
+```ts
+import { redact, findPlaceholders } from 'scrubly';
+
+const r = redact(userInput);
+const out = r.restore(await callYourLLM(r.text));
+
+const strays = findPlaceholders(out);
+if (strays.length) logger.warn('unrestored placeholders in output', strays);
+```
+
 ## Notes & limits
 
 - Detection is pattern + checksum based, not AI — it's fast and deterministic,
@@ -198,7 +222,8 @@ const shown = restoreWith(reply, mapping);
   `restore()`.
 - `restore()` is an exact swap: it maps only the placeholders scrubly issued. A
   placeholder the model invents or alters is left as-is, never guessed — a wrong
-  guess could reinsert a real value in the wrong place.
+  guess could reinsert a real value in the wrong place. Use `findPlaceholders` on
+  the output to surface any that survived.
 - Custom regexes run in your process; see the backtracking note under
   [Custom patterns](#custom-patterns).
 

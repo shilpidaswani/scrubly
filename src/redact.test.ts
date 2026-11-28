@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 
-import { redact, detect, restoreWith } from './redact';
+import { redact, detect, restoreWith, findPlaceholders } from './redact';
 
 describe('redact', () => {
   it('replaces each value with a labelled placeholder', () => {
@@ -113,5 +113,23 @@ describe('restoreWith', () => {
   it('handles placeholders that are substrings of each other', () => {
     const mapping = { '[T_1]': 'ONE', '[T_11]': 'ELEVEN' };
     expect(restoreWith('[T_11] and [T_1]', mapping)).toBe('ELEVEN and ONE');
+  });
+});
+
+describe('findPlaceholders', () => {
+  it('surfaces a placeholder the model invented, after restore', () => {
+    const r = redact('card 4111111111111111'); // issues [CARD_1] only
+    const out = r.restore('refunded [CARD_1], also check [CARD_2]');
+    expect(out).toContain('4111111111111111'); // the issued one was restored
+    expect(findPlaceholders(out)).toEqual(['[CARD_2]']); // the invented one is flagged
+  });
+
+  it('returns nothing when every placeholder was restored', () => {
+    const r = redact('mail a@b.com');
+    expect(findPlaceholders(r.restore('done [EMAIL_1]'))).toEqual([]);
+  });
+
+  it('dedupes and preserves first-seen order', () => {
+    expect(findPlaceholders('[IBAN_2] [CARD_1] [IBAN_2]')).toEqual(['[IBAN_2]', '[CARD_1]']);
   });
 });

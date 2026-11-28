@@ -168,3 +168,35 @@ export function restoreWith(text: string, mapping: RestoreMapping): string {
   for (const [token, value] of pairs) result = result.split(token).join(value);
   return result;
 }
+
+/** Matches scrubly's default placeholder shape, e.g. `[CARD_1]`, `[NPM_TOKEN_2]`. */
+const PLACEHOLDER_RE = /\[[A-Za-z0-9_]+_\d+\]/g;
+
+/**
+ * Find placeholder-shaped tokens still present in `text`. Run it on a restored
+ * output to catch placeholders the model invented or altered that `restore`
+ * couldn't map back, so you can warn an operator or flag the record instead of
+ * silently shipping a stray token. Returns unique tokens in order of first
+ * appearance. Pass `pattern` if you redacted with a custom `token` format.
+ *
+ * @example
+ * const r = redact(input);
+ * const out = r.restore(await callYourLLM(r.text));
+ * const strays = findPlaceholders(out);
+ * if (strays.length) logger.warn('unrestored placeholders in output', strays);
+ */
+export function findPlaceholders(text: string, pattern: RegExp = PLACEHOLDER_RE): string[] {
+  const re = new RegExp(
+    pattern.source,
+    pattern.flags.includes('g') ? pattern.flags : pattern.flags + 'g',
+  );
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const m of text.matchAll(re)) {
+    if (!seen.has(m[0])) {
+      seen.add(m[0]);
+      out.push(m[0]);
+    }
+  }
+  return out;
+}
